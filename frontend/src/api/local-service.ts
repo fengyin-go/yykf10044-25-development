@@ -2,6 +2,7 @@ import { MODULE_BY_KEY } from '@/data/modules'
 import { allRows, listRows, resetRows, saveRows } from '@/data/local-store'
 import type { ActionResult, EntryRow, ModuleMeta, OverviewResult, PageResult } from '@/data/types'
 import { domainFor } from '@/domain'
+import { closeCase, loadEvidence } from '@/api/evidence-service'
 
 // 会写进数据的「往回走」动作：命中就把这条记录标成异常态，看板上能一眼看出来。
 const NEGATIVE_ACTIONS = ['撤回', '撤销', '作废', '拒绝', '驳回', '停用', '忽略', '下线', '回滚']
@@ -48,6 +49,10 @@ export function createEntry(key: string, values: Record<string, string>): Action
   return { ok: true, message: `${meta.entity}已登记` }
 }
 
+function casesForEntryId(id: number) {
+  return loadEvidence().cases.filter((item) => item.pest_entry_id === id)
+}
+
 export function runAction(key: string, id: number, action: string): ActionResult {
   const meta = moduleMeta(key)
   const target = domainFor(key).actionTarget(action)
@@ -58,6 +63,17 @@ export function runAction(key: string, id: number, action: string): ActionResult
   const index = rows.findIndex((row) => Number(row.id) === id)
   if (index < 0) {
     return { ok: false, message: `没有找到编号为 ${id} 的${meta.entity}` }
+  }
+  // 虫害观测销项：受害部位没有实际收到可诊断的证据时拦下，留待补。
+  // 证据只在这一步真正判定通过后才销项，失败时不会把取证单误关掉。
+  if (key === 'pest' && action.includes('确认')) {
+    for (const caseItem of casesForEntryId(id)) {
+      if (caseItem.closed_at) continue
+      const blocked = closeCase(caseItem.case_no)
+      if (!blocked.ok) {
+        return { ok: false, message: blocked.message }
+      }
+    }
   }
   const hold = meta.hold
   if (hold && action === hold.action) {

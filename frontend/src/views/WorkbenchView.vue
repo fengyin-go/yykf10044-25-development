@@ -60,11 +60,45 @@
             >
               {{ action }}
             </button>
+            <button
+              v-if="meta.key === 'pest' && evidenceSummary(Number(row.id))"
+              class="link"
+              type="button"
+              :data-testid="`evidence-${row.id}`"
+              @click="toggleEvidence(Number(row.id))"
+            >
+              {{ activeEvidence === Number(row.id) ? '收起取证' : '补拍取证' }}
+            </button>
           </td>
         </tr>
         <tr v-if="!rows.length">
           <td :colspan="meta.fields.length + 2" class="empty-state">
             暂无{{ meta.name }}数据，可先登记{{ meta.entity }}
+          </td>
+        </tr>
+        <tr v-if="meta.key === 'pest' && activeEvidence && evidenceSummary(activeEvidence)">
+          <td :colspan="meta.fields.length + 2">
+            <div class="evidence-inline" :data-testid="`evidence-summary-${activeEvidence}`">
+              <p>
+                <strong>虫害观测的取证状态：</strong>
+                {{ evidenceSummary(activeEvidence)?.permission }} ·
+                仍缺 {{ evidenceSummary(activeEvidence)?.missing.join('、') || '无' }} ·
+                已送达照片 {{ evidenceSummary(activeEvidence)?.photoCount }} 张 ·
+                叶背追查结果 {{ evidenceSummary(activeEvidence)?.resultCount }} 份
+              </p>
+              <p class="error-text" data-testid="pest-failure-reason">
+                最初权限失败原因：{{ evidenceSummary(activeEvidence)?.initialFailureReason || '无记录' }}
+                <br />
+                最近失败原因：{{ evidenceSummary(activeEvidence)?.failureReason || '无' }}
+              </p>
+              <p>
+                现场巡查：{{ evidenceSummary(activeEvidence)?.patrolNo }}（{{ evidenceSummary(activeEvidence)?.patrolStatus }}）
+                <span v-for="item in evidenceSummary(activeEvidence)?.inspections ?? []" :key="item" class="inspection-chip">
+                  {{ item }}
+                </span>
+              </p>
+              <PestEvidencePanel v-if="activeEvidence" :entry-id="activeEvidence" />
+            </div>
           </td>
         </tr>
       </tbody>
@@ -103,7 +137,9 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/local-service'
+import { caseSummary } from '@/api/evidence-service'
 import type { EntryRow } from '@/data/types'
+import PestEvidencePanel from '@/views/PestEvidencePanel.vue'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -115,6 +151,7 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const activeEvidence = ref<number | null>(null)
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -174,6 +211,18 @@ async function runAction(action: string, row: EntryRow) {
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
   }
+  // 销项被取证单拦下时，展开这张取证单让操作员看到仍缺哪项证据。
+  if (meta.key === 'pest') activeEvidence.value = Number(row.id)
+}
+
+function evidenceSummary(entryId: number) {
+  if (meta.key !== 'pest') return null
+  return caseSummary(entryId)
+}
+
+function toggleEvidence(entryId: number) {
+  activeEvidence.value = activeEvidence.value === entryId ? null : entryId
+  errorMessage.value = ''
 }
 
 let requestNumber = 0
